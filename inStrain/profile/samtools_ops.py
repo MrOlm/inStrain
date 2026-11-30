@@ -5,6 +5,7 @@ Methods that make external system calls to samtools
 import os
 import sys
 import pysam
+import shlex
 import logging
 from subprocess import call
 from Bio import bgzf
@@ -77,9 +78,12 @@ def _sam_to_bam(sam, processes=6):
 
     bam = sam[:-4] + '.bam'
     logging.info("Converting {0} to {1}".format(sam, bam))
-    cmd = ['samtools', 'view', '-S',  '-@', str(processes), '-b', sam, '>', bam]
-    print(' '.join(cmd))
-    call(' '.join(cmd), shell=True)
+    cmd = ['samtools', 'view', '-S', '-@', str(processes), '-b', '-o', bam, sam]
+    print(' '.join(shlex.quote(c) for c in cmd))
+    exit_code = call(cmd)
+    if exit_code != 0:
+        logging.error("samtools view failed converting {0} to .bam".format(sam))
+        sys.exit(1)
 
     return bam
 
@@ -87,7 +91,6 @@ def _index_bam(bam, processes=6):
     # Try standard way
     cmd = ['samtools', 'index', bam, bam + '.bai', '-@', str(processes)]
     print(' '.join(cmd))
-    call(cmd)
     exit_code = call(cmd)
 
     if exit_code != 0:
@@ -156,9 +159,8 @@ def calc_number_reads(bam):
     return total_reads
 
 def subset_bam(ori_bam, substr, new_bam, p=6):
-    cmd = f"samtools view -@ {p} -bs {substr} {ori_bam} > {new_bam}"
-    #cmd = f"sambamba view -s {substr} -t {p} -f bam {ori_bam} > {new_bam}"
-    logging.info(cmd)
-    result = run(cmd, stdout=PIPE, stderr=PIPE, universal_newlines=True, shell=True)
+    cmd = ['samtools', 'view', '-@', str(p), '-b', '-s', str(substr), '-o', new_bam, ori_bam]
+    logging.info(' '.join(shlex.quote(c) for c in cmd))
+    result = run(cmd, stdout=PIPE, stderr=PIPE, universal_newlines=True)
     assert result.returncode == 0, result
     return new_bam

@@ -24,6 +24,7 @@ import inStrain.filter_reads
 import inStrain.logUtils
 import inStrain.profile
 import inStrain.profile.fasta
+import inStrain.profile.samtools_ops
 import tests.test_utils as test_utils
 import inStrain.polymorpher
 
@@ -469,6 +470,31 @@ def test_profile_8(BTO):
             if 'weird_NAMED_scaff' in line:
                 got = True
     assert got
+
+@pytest.mark.skipif(not inStrain.utils.find_program('samtools')[1], reason="requires samtools")
+def test_profile_samtools_shell_metachars(BTO):
+    """
+    .sam/.bam names containing shell syntax must be treated as plain file names
+    by _sam_to_bam and subset_bam (regression test for MrOlm/inStrain#231)
+    """
+    marker = os.path.join(BTO.test_dir, 'pwned')
+    cwd = os.getcwd()
+    os.chdir(BTO.test_dir)
+    try:
+        sam = os.path.join(BTO.test_dir, 'S2 $(touch pwned).sam')
+        shutil.copyfile(BTO.sam, sam)
+        bam = inStrain.profile.samtools_ops._sam_to_bam(sam, processes=1)
+        assert os.path.getsize(bam) > 0
+
+        ori_bam = os.path.join(BTO.test_dir, 'S3 `touch pwned`;.bam')
+        shutil.copyfile(BTO.bam1, ori_bam)
+        new_bam = os.path.join(BTO.test_dir, 'S3 sub $(touch pwned).bam')
+        inStrain.profile.samtools_ops.subset_bam(ori_bam, 0.5, new_bam, p=1)
+        assert os.path.getsize(new_bam) > 0
+    finally:
+        os.chdir(cwd)
+
+    assert not os.path.exists(marker)
 
 def test_profile_9(BTO):
     """

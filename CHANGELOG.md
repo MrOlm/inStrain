@@ -4,7 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project (attempts to) adhere to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [1.12.1] - 2026-11-30
+- **Security:** mapping-file paths are no longer passed through a shell. `quick_profile`, `.sam` input to `profile`, and `--max_reads` in `profile`/`compare` built shell commands containing the `.bam`/`.sam` path, so a file name containing `$(...)`, backticks, `;` or `|` was executed as a command (issue #231, reported by Dilanka Kaushal Hewage). Paths with spaces now also work in these code paths
+- `quick_profile` exits with a clear message if coverM fails; the breadth filter now runs in pandas instead of awk (same results)
+- `.bam` files are no longer indexed twice
 - New `auxiliary_scripts/refilter_profile.py`: re-apply stricter `--min_cov` / `--min_freq` to an existing profile without re-running `inStrain profile`. Gives the same SNVs, scaffold, genome and gene tables as profiling with those thresholds (issue #229)
 
 ## [1.12.0] - 2026-10-09

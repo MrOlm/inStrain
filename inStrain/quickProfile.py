@@ -1,7 +1,9 @@
 #!/usr/bin/env python
 
+import io
 import os
 import sys
+import shlex
 import shutil
 import argparse
 import subprocess
@@ -82,17 +84,27 @@ def parse_validate(args):
 def run_coverm(exe_loc, args):
     '''
     run coverm
+
+    coverM is run with an argument list (no shell) so that file names are never
+    interpreted by a shell. The breadth filter that used to be done with awk is
+    done here in pandas: keep scaffolds with (covered bases / length) > cutoff.
     '''
-    coverm_cmd = "coverm contig -b {0} -t {1} -m mean covered_bases length count --output-format sparse".format(
-                args.bam, args.processes)
-    coverm_cmd += " | awk 'NR == 1 {{print $0}} NR != 1 {{if ($4/$5 > {0}) print $0}}'".format(args.stringent_breadth_cutoff)
+    coverm_cmd = [exe_loc if exe_loc else 'coverm', 'contig',
+                  '-b', args.bam,
+                  '-t', str(args.processes),
+                  '-m', 'mean', 'covered_bases', 'length', 'count',
+                  '--output-format', 'sparse']
+    print(' '.join(shlex.quote(c) for c in coverm_cmd))
+    result = subprocess.run(coverm_cmd, stdout=subprocess.PIPE, universal_newlines=True)
+    if result.returncode != 0:
+        print("coverm failed with exit code {0}".format(result.returncode))
+        sys.exit(1)
 
-    coverm_cmd += " > {0}".format(args.output + 'coverm_raw.tsv')
+    Cdb = pd.read_csv(io.StringIO(result.stdout), sep='\t')
+    breadth = Cdb['Covered Bases'] / Cdb['Length']
+    Cdb = Cdb[breadth > args.stringent_breadth_cutoff].reset_index(drop=True)
 
-    print(coverm_cmd)
-    subprocess.call(coverm_cmd, shell=True)
-
-    Cdb = pd.read_csv(args.output + 'coverm_raw.tsv', sep='\t')
+    Cdb.to_csv(args.output + 'coverm_raw.tsv', sep='\t', index=False)
     return Cdb
 
 def parse_coverm(Cdb, genome2length, args):
