@@ -111,3 +111,24 @@ def test_quick_profile_2(BTO):
 
     # Compare
     assert len(scaffs) == 178
+def test_quick_profile_shell_metachars(BTO):
+    """
+    A .bam whose name contains shell syntax must be treated as a plain file name
+    (regression test for MrOlm/inStrain#231)
+    """
+    marker = os.path.join(BTO.test_dir, 'pwned')
+    bam = os.path.join(BTO.test_dir, 'S2 $(touch pwned).bam')
+    shutil.copy(BTO.bam1, bam)
+    shutil.copy(BTO.bam1 + '.bai', bam + '.bai')
+
+    base = BTO.test_dir + 'test'
+    cwd = os.getcwd()
+    os.chdir(BTO.test_dir)
+    try:
+        exit_code = call(['inStrain', 'quick_profile', bam, BTO.fasta, '-o', base, '-s', BTO.stb])
+    finally:
+        os.chdir(cwd)
+
+    assert not os.path.exists(marker)
+    assert exit_code == 0
+    assert os.path.exists(base + '/coverm_raw.tsv')
