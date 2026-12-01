@@ -4,12 +4,14 @@ Small unit tests that don't need any test data
 
 import os
 
+import numpy as np
 import pandas as pd
 from Bio.Seq import Seq
 
 import inStrain.GeneProfile
 import inStrain.SNVprofile
 import inStrain.compare_controller
+import inStrain.genomeUtilities
 
 
 def test_multiallelic_snvs_get_genes():
@@ -55,3 +57,36 @@ def test_compare_input_list(tmp_path):
     with open(loc, 'w') as o:
         o.write("a.IS\n\n# comment\nb.IS\n")
     assert inStrain.compare_controller.parse_input_list([loc, 'c.IS']) == ['a.IS', 'b.IS', 'c.IS']
+
+
+def test_genome_nucl_diversity_rarefied_weights():
+    gdb = pd.DataFrame({
+        'scaffold': ['s1', 's2', 's3', 's4', 's5'],
+        'genome': ['g1', 'g1', 'g2', 'g3', 'g3'],
+        'mm': [0, 0, 0, 0, 0],
+        'length': [1000, 1000, 1000, 1000, 1000],
+        'breadth': [1.0, 1.0, 1.0, 1.0, 1.0],
+        'coverage': [60.0, 10.0, 10.0, 60.0, 55.0],
+        'coverage_std': [1.0, 1.0, 1.0, 1.0, 1.0],
+        'breadth_minCov': [1.0, 1.0, 1.0, 1.0, 1.0],
+        'breadth_rarefied': [0.5, 0.0, 0.0, 0.8, 0.2],
+        'nucl_diversity': [0.02, 0.02, 0.02, 0.01, 0.06],
+        'nucl_diversity_rarefied': [0.02, np.nan, np.nan, 0.01, 0.06],
+        'SNS_count': [0, 0, 0, 0, 0],
+        'SNV_count': [0, 0, 0, 0, 0],
+        'divergent_site_count': [0, 0, 0, 0, 0],
+        'consensus_divergent_sites': [0, 0, 0, 0, 0],
+        'population_divergent_sites': [0, 0, 0, 0, 0],
+        'SNPs': [0, 0, 0, 0, 0],
+    })
+    stb = {'s1': 'g1', 's2': 'g1', 's3': 'g2', 's4': 'g3', 's5': 'g3'}
+    b2l = {'g1': 2000, 'g2': 1000, 'g3': 2000}
+
+    for func in (
+        inStrain.genomeUtilities._genomeLevel_scaffold_info_v3,
+        inStrain.genomeUtilities._genome_wide_si_2,
+    ):
+        out = func(gdb.copy(), stb, b2l).set_index('genome')
+        assert np.isclose(out.loc['g1', 'nucl_diversity_rarefied'], 0.02)
+        assert pd.isna(out.loc['g2', 'nucl_diversity_rarefied'])
+        assert np.isclose(out.loc['g3', 'nucl_diversity_rarefied'], 0.02)

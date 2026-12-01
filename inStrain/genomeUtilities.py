@@ -463,6 +463,16 @@ def _validate_b2l(gdb, b2l):
 
     return True
 
+def _weighted_rarefied_diversity(df):
+    if 'breadth_rarefied' in df.columns:
+        weights = [x * y for x, y in zip(df['breadth_rarefied'].fillna(0), df['length'])]
+    else:
+        weights = [y if pd.notna(x) else 0 for x, y in zip(df['nucl_diversity_rarefied'], df['considered_length'])]
+    total_weight = float(sum(w for x, w in zip(df['nucl_diversity_rarefied'], weights) if pd.notna(x)))
+    if total_weight == 0:
+        return np.nan
+    return sum(x * w for x, w in zip(df['nucl_diversity_rarefied'], weights) if pd.notna(x)) / total_weight
+
 def _genome_wide_si_2(gdb, stb, b2l, **kwargs):
     '''
     This version can handle mm level
@@ -511,13 +521,16 @@ def _genome_wide_si_2(gdb, stb, b2l, **kwargs):
                 else:
                     table[col].append(np.nan)
 
-            for col in ['mean_microdiverstiy', 'nucl_diversity_rarefied']:
+            for col in ['mean_microdiverstiy']:
                 if col not in df.columns:
                     continue
                 if considered_leng != 0:
                     table[col].append(sum(x * y for x, y in zip(df[col].fillna(0), df['considered_length'])) / considered_leng)
                 else:
                     table[col].append(np.nan)
+
+            if 'nucl_diversity_rarefied' in df.columns:
+                table['nucl_diversity_rarefied'].append(_weighted_rarefied_diversity(df))
 
             # ANI
             if 'consensus_SNPs' in cols:
@@ -586,13 +599,16 @@ def _genomeLevel_scaffold_info_v3(gdb, s2b, b2l, **kwargs):
                                         df['breadth_minCov'], df['length'])]
             considered_leng = float(df['considered_length'].sum())
 
-            for col in ['nucl_diversity', 'nucl_diversity_rarefied']:
+            for col in ['nucl_diversity']:
                 if col not in df.columns:
                     continue
                 if considered_leng != 0:
                     table[col].append(sum(x * y for x, y in zip(df[col].fillna(0), df['considered_length'])) / considered_leng)
                 else:
                     table[col].append(np.nan)
+
+            if 'nucl_diversity_rarefied' in df.columns:
+                table['nucl_diversity_rarefied'].append(_weighted_rarefied_diversity(df))
 
             # ANI
             if 'consensus_divergent_sites' in cols:
