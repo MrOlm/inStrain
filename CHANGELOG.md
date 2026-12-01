@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project (attempts to) adhere to [Semantic Versioning](http://semver.org/).
 
+## [1.12.2] - 2026-12-01
+- **Genome-level `nucl_diversity_rarefied` is fixed, which changes its values.** It was weighted by `breadth_minCov` and counted scaffolds without rarefied positions as zero diversity, so it was too low whenever some scaffolds didn't reach `--rarefied_coverage` (e.g. 0.00044 instead of 0.036 for a test genome with 1 of 166 scaffolds at 50x). It is now the mean over all rarefied positions in the genome (weighted by `breadth_rarefied`), and `NaN` rather than `0.0` when no scaffold reaches `--rarefied_coverage` (PR #233 from @chenyangsu)
+
 ## [1.12.1] - 2026-11-30
 - **Security:** mapping-file paths are no longer passed through a shell. `quick_profile`, `.sam` input to `profile`, and `--max_reads` in `profile`/`compare` built shell commands containing the `.bam`/`.sam` path, so a file name containing `$(...)`, backticks, `;` or `|` was executed as a command (issue #231, reported by Dilanka Kaushal Hewage). Paths with spaces now also work in these code paths
 - `quick_profile` exits with a clear message if coverM fails; the breadth filter now runs in pandas instead of awk (same results)
