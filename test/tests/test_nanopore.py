@@ -17,12 +17,15 @@ import logging
 import os
 import random
 
+import numpy as np
+import pandas as pd
 import pysam
 import pytest
 
 import inStrain
 import inStrain.argumentParser
 import inStrain.controller
+import inStrain.filter_reads
 import inStrain.profile.snv_utilities
 import inStrain.SNVprofile
 
@@ -204,3 +207,106 @@ def test_load_null_model_options():
 
     with pytest.raises(ValueError):
         inStrain.profile.snv_utilities.generate_error_rate_model(0.9)
+
+
+def _write_split_read_bam(out_dir, name, primary_only=False):
+    """
+    Write a .bam file of error-free long reads, some of which are split into several alignments (issue #235)
+
+    * 20 reads with a single alignment to s0
+    * split_2 and split_3: primary alignment on s0, supplementary alignments on 1 and 2 other scaffolds
+    * same_near_* and same_far: primary and supplementary alignment both on s3. "far" has a much larger distance
+      between the two than the others, which would fail the insert size filter if they were seen as a pair
+    * overlap: the supplementary alignment covers the same positions as the primary alignment
+    * secondary: has a secondary alignment without a sequence, like minimap2 writes
+    """
+    rng = random.Random(0)
+    length = 40000
+    scaffolds = ['s0', 's1', 's2', 's3']
+    seqs = {s: ''.join(rng.choice(BASES) for _ in range(length)) for s in scaffolds}
+    fasta = os.path.join(out_dir, f'{name}.fasta')
+    with open(fasta, 'w') as o:
+        for s, seq in seqs.items():
+            o.write(f'>{s}\n{seq}\n')
+
+    # (read name, scaffold, start, flag)
+    supplementary, secondary = pysam.FSUPPLEMENTARY, pysam.FSECONDARY
+    alignments = [(f'read_{i}', 's0', i * 100, 0) for i in range(20)]
+    alignments += [('split_2', 's0', 1000, 0), ('split_2', 's1', 1000, supplementary)]
+    alignments += [('split_3', 's0', 1000, 0), ('split_3', 's1', 5000, supplementary),
+                   ('split_3', 's2', 5000, supplementary)]
+    for i in range(5):
+        alignments += [(f'same_near_{i}', 's3', 1000, 0), (f'same_near_{i}', 's3', 4500, supplementary)]
+    alignments += [('same_far', 's3', 1000, 0), ('same_far', 's3', 35000, supplementary)]
+    alignments += [('overlap', 's3', 1000, 0), ('overlap', 's3', 1000, supplementary)]
+    alignments += [('secondary', 's3', 1000, 0), ('secondary', 's2', 1000, secondary),
+                   ('secondary', 's3', 10000, secondary)]
+    if primary_only:
+        alignments = [a for a in alignments if a[3] == 0]
+
+    header = {'HD': {'VN': '1.0', 'SO': 'coordinate'}, 'SQ': [{'SN': s, 'LN': length} for s in scaffolds]}
+    bam = os.path.join(out_dir, f'{name}.bam')
+    with pysam.AlignmentFile(bam, 'wb', header=header) as out:
+        for read, scaffold, start, flag in sorted(alignments, key=lambda a: (a[1], a[2])):
+            a = pysam.AlignedSegment()
+            a.query_name = read
+            a.flag = flag
+            a.reference_id = scaffolds.index(scaffold)
+            a.reference_start = start
+            a.mapping_quality = 60
+            a.cigartuples = [(0, 3000)]
+            if flag != secondary:
+                a.query_sequence = seqs[scaffold][start:start + 3000]
+                a.query_qualities = pysam.qualitystring_to_array('I' * 3000)
+            a.set_tag('NM', 0)
+            out.write(a)
+    pysam.index(bam)
+    return fasta, bam
+
+
+def test_split_reads_use_primary_alignment(tmp_path):
+    """
+    Reads split into several alignments are counted once, at their primary alignment (issue #235)
+    """
+    expected = {'s0': {f'read_{i}' for i in range(20)} | {'split_2', 'split_3'}, 's1': set(), 's2': set(),
+                's3': {f'same_near_{i}' for i in range(5)} | {'same_far', 'overlap', 'secondary'}}
+    fasta, bam = _write_split_read_bam(str(tmp_path), 'split')
+
+    scaff2reads, RR = inStrain.filter_reads.load_paired_reads(bam, list(expected), processes=1, min_mapq=-1,
+                                                              pairing_filter='non_discordant')
+    assert {s: set(reads) for s, reads in scaff2reads.items()} == expected
+    totals = RR.set_index('scaffold').loc['all_scaffolds']
+    assert totals['unfiltered_reads'] == 30
+    assert totals['unfiltered_pairs'] == 0
+
+
+def test_split_reads_profile_matches_primary_only_bam(tmp_path):
+    """
+    Profiling a .bam with secondary and supplementary alignments gives the same coverage as removing them first
+    """
+    tables = []
+    for name, primary_only in [('split', False), ('primary', True)]:
+        fasta, bam = _write_split_read_bam(str(tmp_path), name, primary_only)
+        out = os.path.join(str(tmp_path), name + '.IS')
+        importlib.reload(logging)
+        cmd = (f"profile {bam} {fasta} -o {out} -p 1 --skip_plot_generation --pairing_filter non_discordant "
+               f"-l 0.9 --skip_mm_profiling")
+        inStrain.controller.Controller().main(inStrain.argumentParser.parse_args(cmd.split()))
+        table = inStrain.SNVprofile.SNVprofile(out).get_nonredundant_scaffold_table()
+        tables.append(table.sort_values('scaffold').reset_index(drop=True))
+
+    pd.testing.assert_frame_equal(*tables)
+    coverage = tables[0].set_index('scaffold')['coverage'].to_dict()
+    assert coverage['s0'] == pytest.approx(22 * 3000 / 40000)
+    assert coverage['s3'] == pytest.approx(8 * 3000 / 40000)
+
+
+def test_non_discordant_read_on_many_scaffolds():
+    """
+    Read names on 2 or more scaffolds are removed from all of them with non_discordant
+    """
+    info = np.array([0, -1, 60, 1000, 1, 0, 999])
+    for n in [2, 3, 4]:
+        scaff2pair2info = {f's{i}': {'shared': info, f'unique_{i}': info} for i in range(n)}
+        filtered = inStrain.filter_reads.paired_read_filter(scaff2pair2info, pairing_filter='non_discordant')
+        assert {s: list(r) for s, r in filtered.items()} == {f's{i}': [f'unique_{i}'] for i in range(n)}

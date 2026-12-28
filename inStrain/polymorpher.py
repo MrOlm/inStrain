@@ -290,7 +290,8 @@ def extract_SNVS_from_bam(bam_loc, R2M, positions, scaffold, **kwargs):
 
     # Initiize iterator
     biter = bam_init.pileup(scaffold, truncate=True, max_depth=100000,
-                            stepper='nofilter', compute_baq=True,
+                            stepper='all', compute_baq=True,
+                            flag_filter=inStrain.profile.profile_utilities.PILEUP_FLAG_FILTER,
                             ignore_orphans=True, ignore_overlaps=True,
                             min_base_quality=int(kwargs.get('min_base_quality', 30)),
                             start=max(min(positions) - 1, 0), stop=max(positions) + 1)

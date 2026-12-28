@@ -65,6 +65,8 @@ inStrain was designed for Illumina reads, and its defaults assume them: only bas
 * ``--pairing_filter non_discordant``: keep unpaired reads (the default only keeps paired reads)
 * ``-l`` (``--min_read_ani``): error-prone reads may need a lower minimum read ANI than the default of 0.95
 
+Only the primary alignment of each read is used. Long reads that span several scaffolds are often split into one primary and several supplementary alignments by the mapping software; the supplementary (and any secondary) alignments are ignored, so there is no need to remove them from the .bam file.
+
 inStrain logs a warning with these suggestions when the mean read length is over 1000bp. The same ``--min_base_quality`` / ``--error_rate`` should be used with ``inStrain compare``.
 
 .. note::

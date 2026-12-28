@@ -510,9 +510,10 @@ def paired_read_filter(scaff2pair2info, priority_reads_set=set(), tallys=None, *
                     scaff2pair2infoF[scaff][p] = i
                     pair2scaffold[p] = scaff
 
-                # If it is already in there, that means its concordant, so delete it
+                # If it is already in there, that means its discordant, so delete it. It's already gone if
+                # this is the third (or later) scaffold with this read name
                 else:
-                    del scaff2pair2infoF[pair2scaffold[p]][p]
+                    scaff2pair2infoF[pair2scaffold[p]].pop(p, None)
 
             elif pairing_filter == 'all_reads':
                 if p in pair2scaffold:
@@ -908,8 +909,13 @@ def get_paired_reads(samfile, scaff):
         return {}, log_message
 
     for read in iter:
+        # Only use the primary alignment of each read. Split long reads have several supplementary alignments,
+        # which would otherwise be mistaken for read pairs (issue #235)
+        if read.is_secondary or read.is_supplementary:
+            continue
+
         # Dont use unmapped reads
-        if read.get_reference_positions() == []:
+        elif read.get_reference_positions() == []:
             continue
 
         # Add a read the first time you see it
