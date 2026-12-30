@@ -4,9 +4,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project (attempts to) adhere to [Semantic Versioning](http://semver.org/).
 
-## [1.12.3] - 2026-12-28
+## [1.12.3] - 2026-12-30
 - `profile` and `filter_reads` no longer crash with a `KeyError` in `paired_read_filter` when a read aligns to 3 or more scaffolds with `--pairing_filter non_discordant`, as happens with split Nanopore reads (issue #235, reported by @bartns)
 - **Only the primary alignment of each read is used.** Secondary and supplementary alignments are now skipped. They were previously mistaken for read pairs, so with `--pairing_filter non_discordant` long reads split across 2 scaffolds were removed entirely, and reads split within a scaffold were subject to the insert size filters. Results only change for `.bam` files that contain these alignments (e.g. from minimap2, `bwa mem`, or `bowtie2 -k`/`-a`); there is no longer a need to remove them with samtools first
+- **Genes are no longer missing from `gene_info.tsv` when none of the divergent sites on their scaffold have an allele that passes the filters** (all `allele_count == 0`, most common with low-coverage, error-prone long reads). Gene profiling crashed on these scaffolds and all of their genes were dropped, including their coverage and nucleotide diversity (issue #236, diagnosed and reported by @bartns)
+- `profile` now logs a warning when gene profiling fails for any scaffold; previously this was only visible in the debug log
 
 ## [1.12.2] - 2026-12-01
 - **Genome-level `nucl_diversity_rarefied` is fixed, which changes its values.** It was weighted by `breadth_minCov` and counted scaffolds without rarefied positions as zero diversity, so it was too low whenever some scaffolds didn't reach `--rarefied_coverage` (e.g. 0.00044 instead of 0.036 for a test genome with 1 of 166 scaffolds at 50x). It is now the mean over all rarefied positions in the genome (weighted by `breadth_rarefied`), and `NaN` rather than `0.0` when no scaffold reaches `--rarefied_coverage` (PR #233 from @chenyangsu)

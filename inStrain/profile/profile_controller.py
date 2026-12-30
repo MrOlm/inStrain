@@ -388,6 +388,12 @@ class BamProfileController(object):
                     Sprofiles.append(Sprofile)
                 received_profiles += 1
 
+        failed_genes = sum(S.merge_log.count('FAILURE GeneException') for S in Sprofiles)
+        if failed_genes > 0:
+            logging.warning("Gene profiling failed for {0} scaffold(s); all genes on these scaffolds will be missing "
+                            "from the gene-level output. Search the log.log file for \"FAILURE GeneException\" to "
+                            "see which scaffolds and why".format(failed_genes))
+
         self.Sprofiles = Sprofiles
 
 

@@ -310,3 +310,98 @@ def test_non_discordant_read_on_many_scaffolds():
         scaff2pair2info = {f's{i}': {'shared': info, f'unique_{i}': info} for i in range(n)}
         filtered = inStrain.filter_reads.paired_read_filter(scaff2pair2info, pairing_filter='non_discordant')
         assert {s: list(r) for s, r in filtered.items()} == {f's{i}': [f'unique_{i}'] for i in range(n)}
+
+
+def _write_low_coverage_bam(out_dir, columns):
+    """
+    Write a .fasta, .bam, and .gff (2 genes per scaffold) with 5 reads per scaffold
+
+    columns = dictionary of scaffold -> the 5 bases that the reads have at position 150 (reference is A)
+    """
+    rng = random.Random(1)
+    length = 1500
+    seqs = {}
+    for s in columns:
+        seq = [rng.choice(BASES) for _ in range(length)]
+        seq[150] = 'A'
+        seqs[s] = ''.join(seq)
+
+    fasta, gff, bam = [os.path.join(out_dir, f) for f in ['low.fasta', 'low.gff3', 'low.bam']]
+    with open(fasta, 'w') as o, open(gff, 'w') as g:
+        g.write('##gff-version 3\n')
+        for s, seq in seqs.items():
+            o.write(f'>{s}\n{seq}\n')
+            for i, (start, end) in enumerate([(101, 400), (601, 900)]):
+                g.write(f'{s}\ttest\tCDS\t{start}\t{end}\t.\t+\t0\tID={s}_{i + 1}\n')
+
+    header = {'HD': {'VN': '1.0', 'SO': 'coordinate'}, 'SQ': [{'SN': s, 'LN': length} for s in seqs]}
+    with pysam.AlignmentFile(bam, 'wb', header=header) as out:
+        for i, (s, bases) in enumerate(columns.items()):
+            for r, base in enumerate(bases):
+                a = pysam.AlignedSegment()
+                a.query_name = f'{s}_{r}'
+                a.query_sequence = seqs[s][:150] + base + seqs[s][151:]
+                a.flag = 0
+                a.reference_id = i
+                a.reference_start = 0
+                a.mapping_quality = 60
+                a.cigartuples = [(0, length)]
+                a.query_qualities = pysam.qualitystring_to_array(chr(20 + 33) * length)
+                a.set_tag('NM', int(base != 'A'))
+                out.write(a)
+    pysam.index(bam)
+    return fasta, bam, gff
+
+
+@pytest.mark.parametrize('columns', [
+    {'no_alleles': 'AACCG', 'snv': 'CCCCC', 'no_sites': 'AAAAA'},
+    {'no_alleles': 'AACCG'}], ids=['mixed', 'only_no_alleles'])
+def test_genes_on_scaffolds_without_alleles(tmp_path, columns):
+    """
+    Genes on scaffolds where the only divergent sites have no alleles passing the filters are reported (issue #236)
+    """
+    fasta, bam, gff = _write_low_coverage_bam(str(tmp_path), columns)
+    out = os.path.join(str(tmp_path), 'low.IS')
+    importlib.reload(logging)
+    cmd = (f"profile {bam} {fasta} -o {out} -g {gff} -p 1 --skip_plot_generation --min_base_quality 20 "
+           f"--skip_mm_profiling --pairing_filter non_discordant -l 0.9")
+    inStrain.controller.Controller().main(inStrain.argumentParser.parse_args(cmd.split()))
+
+    # Make sure this tests what it's supposed to
+    snvs = pd.read_csv(os.path.join(out, 'output', 'low.IS_SNVs.tsv'), sep='\t')
+    assert snvs[snvs['scaffold'] == 'no_alleles']['allele_count'].tolist() == [0]
+
+    genes = pd.read_csv(os.path.join(out, 'output', 'low.IS_gene_info.tsv'), sep='\t').set_index('gene')
+    assert set(genes.index) == {f'{s}_{i}' for s in columns for i in [1, 2]}
+    assert (genes['coverage'] == 5).all()
+    assert genes['nucl_diversity'].notna().all()
+    assert genes.loc['no_alleles_1', 'divergent_site_count'] == 1
+    assert genes.loc['no_alleles_2', 'divergent_site_count'] == 0
+    assert (genes.loc[['no_alleles_1', 'no_alleles_2'], ['SNV_count', 'SNS_count']] == 0).all(axis=None)
+    if 'snv' in columns:
+        assert genes.loc['snv_1', 'SNS_count'] == 1
+
+    with open(os.path.join(out, 'log', 'log.log')) as o:
+        assert 'FAILURE GeneException' not in o.read()
+
+
+def test_failed_gene_profiling_is_reported(tmp_path, monkeypatch):
+    """
+    The user is warned when gene profiling fails for a scaffold
+    """
+    original = inStrain.GeneProfile.calc_gene_snp_counts
+
+    def fail(*args, **kwargs):
+        if kwargs['scaffold'] == 'scaffold_1':
+            raise KeyError('test failure')
+        return original(*args, **kwargs)
+    monkeypatch.setattr(inStrain.GeneProfile, 'calc_gene_snp_counts', fail)
+
+    fasta, bam, gff = _write_low_coverage_bam(str(tmp_path), {'scaffold_1': 'CCCCC', 'scaffold_2': 'CCCCC'})
+    out = os.path.join(str(tmp_path), 'low.IS')
+    importlib.reload(logging)
+    cmd = (f"profile {bam} {fasta} -o {out} -g {gff} -p 1 --skip_plot_generation --min_base_quality 20 "
+           f"--skip_mm_profiling --pairing_filter non_discordant -l 0.9")
+    inStrain.controller.Controller().main(inStrain.argumentParser.parse_args(cmd.split()))
+    with open(os.path.join(out, 'log', 'log.log')) as o:
+        assert 'Gene profiling failed for 1 scaffold(s)' in o.read()
