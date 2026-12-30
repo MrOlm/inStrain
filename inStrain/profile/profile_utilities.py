@@ -34,6 +34,10 @@ The following are globals used during processing
 P2C = {'A':0, 'C':1, 'T':2, 'G':3} # base -> position
 C2P = {0:'A', 1:'C', 2:'T', 3:'G'} # position -> base
 
+# Alignments that are never counted in pileups. Must match the alignments skipped in filter_reads.get_paired_reads:
+# reads are looked up by name, so other alignments of a read that passed filtering would otherwise be counted as well
+PILEUP_FLAG_FILTER = pysam.FUNMAP | pysam.FSECONDARY | pysam.FSUPPLEMENTARY
+
 def split_profile_worker(split_cmd_queue, Sprofile_dict, log_list,
                         null_model, bam, single_thread=False):
     '''
@@ -151,7 +155,7 @@ def profile_split(samfile, scaffold, start, end, split_number,
     # Set up the .bam iterator
     try:
         iter = samfile.pileup(scaffold, truncate=True, max_depth=100000,
-                                stepper='nofilter', compute_baq=True,
+                                stepper='all', flag_filter=PILEUP_FLAG_FILTER, compute_baq=True,
                                 ignore_orphans=True, ignore_overlaps=True,
                                 min_base_quality=int(kwargs.get('min_base_quality', 30)), start=start, stop=end+1)
     except ValueError:

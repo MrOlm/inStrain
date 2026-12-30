@@ -543,8 +543,13 @@ def calc_gene_snp_counts(gdb, ldb, sdb, gene2sequence, scaffold=None):
     pid = os.getpid()
 
     # Merge ldb and sdb
-    xdb = pd.merge(ldb, sdb[['position', 'mutation_type', 'gene']],
-            on=['position'], how='left').reset_index(drop=True)
+    if len(sdb) == 0:
+        # No site on this scaffold has any alleles passing the filters (all allele_count == 0), so there are no
+        # mutations to characterize. The sites still count as divergent sites
+        xdb = ldb.reset_index(drop=True).assign(mutation_type=None, gene=None)
+    else:
+        xdb = pd.merge(ldb, sdb[['position', 'mutation_type', 'gene']],
+                on=['position'], how='left').reset_index(drop=True)
 
     # Calculate counts of N and S sites
     log_message = "\nSpecialPoint_genes {0} PID {1} SNP_counts_SiteCalc start {2}".format(scaffold, pid, time.time())

@@ -38,6 +38,26 @@ def test_multiallelic_snvs_get_genes():
     assert row['SNV_N_count'] == 2
 
 
+def test_gene_snp_counts_without_alleles():
+    """
+    Scaffolds where no site has an allele passing the filters should still get gene-level counts (issue #236)
+    """
+    gene2sequence = {'g1': Seq("ATGAAACCCGGGTAA"), 'g2': Seq("ATGAAACCCGGGTAA")}
+    gdb = pd.DataFrame({'gene': ['g1', 'g2'], 'scaffold': ['s'] * 2, 'start': [100, 200], 'end': [114, 214],
+                        'direction': ['1'] * 2, 'partial': [False] * 2})
+    Ldb = pd.DataFrame({'scaffold': ['s'] * 2, 'position': [103, 150], 'mm': [0, 0], 'allele_count': [0, 0],
+                        'con_base': ['A', 'A'], 'var_base': ['G', 'G'], 'ref_base': ['A', 'A']})
+
+    sdb = inStrain.GeneProfile.Characterize_SNPs_wrapper(Ldb, gdb, gene2sequence)
+    assert len(sdb) == 0
+
+    GGdb, _ = inStrain.GeneProfile.calc_gene_snp_counts(gdb, Ldb, sdb, gene2sequence, scaffold='s')
+    GGdb = GGdb.set_index('gene')
+    assert GGdb['divergent_site_count'].to_dict() == {'g1': 1, 'g2': 0}
+    for col in ['SNV_count', 'SNS_count', 'SNV_N_count', 'SNV_S_count', 'SNS_N_count', 'SNS_S_count']:
+        assert GGdb[col].tolist() == [0, 0], col
+
+
 def test_reorder_columns_is_stable():
     db = pd.DataFrame({'b': [1], 'z': [2], 'a': [3], 'y': [4], 'x': [5]})
     assert list(inStrain.SNVprofile.reorder_columns(db, ['a', 'b'])) == ['a', 'b', 'z', 'y', 'x']
